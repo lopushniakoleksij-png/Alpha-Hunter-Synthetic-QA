@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-16",
+  "scope": "Synthetic only; no authentic schema or shared cloud database acceptance",
+  "total_checks": 150,
+  "runtime_evidence": {
+    "commit": "8b83bae10bbdca5f537a55c33940f8d1a9ed4677",
+    "blob": "3b4f3b6e00c4ec06268d89b04005d6d9a2df7c7b",
+    "path": "evidence/c109-runtime-results.json"
+  },
+  "entries": [
+    {
+      "gate": "C10.5",
+      "commit": "eedfd236af34bf2ce55ef8a4b3d83fa96d8f34ac",
+      "path": ".github/workflows/c104-synthetic-runner.yml",
+      "blob": "82fda7d212db150d9915b81104da66bbf0cadbe8",
+      "runs": [
+        49797999542
+      ],
+      "checks_per_run": 16,
+      "source_matches_main": true
+    },
+    {
+      "gate": "C10.6",
+      "commit": "8efcdc7fb8d464ff595147b56b8c3280684f2614",
+      "path": ".github/workflows/c106-synthetic-orchestration.yml",
+      "blob": "d748f8c632cc059a8c9ed23d4ff1caf8519650fc",
+      "runs": [
+        49801922863
+      ],
+      "checks_per_run": 26,
+      "source_matches_main": true
+    },
+    {
+      "gate": "C10.7",
+      "commit": "d409107862fea12fdf860278187394266cbc5644",
+      "path": ".github/workflows/c107-synthetic-https-recovery.yml",
+      "blob": "af593fd5f0501ef94a603fa15cbc7e6348197138",
+      "runs": [
+        49805930779
+      ],
+      "checks_per_run": 44,
+      "source_matches_main": true
+    },
+    {
+      "gate": "C10.8",
+      "commit": "0768eb8001144f8d48a37a67718f9372fa739c5b",
+      "path": ".github/workflows/c108-cross-runner-recovery.yml",
+      "blob": "af09f02b41fab737af95c0871b8959272bcd5364",
+      "runs": [
+        49808981014,
+        49809082091
+      ],
+      "checks_per_run": 32,
+      "source_matches_main": true
+    }
+  ],
+  "production_release": "NO_GO"
+}
