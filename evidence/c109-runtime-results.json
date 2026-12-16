@@ -1,0 +1,926 @@
+{
+  "scope": "Synthetic-only selected runtime markers; not raw logs",
+  "production_release": "NO_GO",
+  "runs": [
+    {
+      "id": 49797999542,
+      "jobs": [
+        {
+          "id": 153422533598,
+          "name": "synthetic-qa",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run isolated synthetic database acceptance",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T12:36:18.5812529Z",
+              "result": "PYTHON_3_12_16=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:18.6374188Z",
+              "result": "POSTGRES_17_12=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:18.6491712Z",
+              "result": "DATABASE_NETWORK_NONE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:18.7038405Z",
+              "result": "SCRAM_HOST_RULE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:18.8929746Z",
+              "result": "WRITER_CANNOT_READ=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:18.9519768Z",
+              "result": "READER_CANNOT_WRITE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:19.4338032Z",
+              "result": "COMPLETE_30_SYMBOL_PUBLICATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:19.9185943Z",
+              "result": "COMPLETE_50_SYMBOL_PUBLICATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:20.4032725Z",
+              "result": "COMPLETE_61_SYMBOL_PUBLICATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:20.4673691Z",
+              "result": "FORCED_TRANSACTION_FAILURE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:20.5306342Z",
+              "result": "ALL_SIX_FAMILIES_ROLLED_BACK=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:20.5916673Z",
+              "result": "DUPLICATE_REJECTED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:21.0209982Z",
+              "result": "DUPLICATE_PRESERVES_CONTENT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:22.5336504Z",
+              "result": "CONTENT_SURVIVES_DATABASE_RESTART=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:22.6057379Z",
+              "result": "DISPOSABLE_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:22.6057995Z",
+              "result": "CHECKS_PASSED=16"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:22.6058583Z",
+              "result": "C104_SYNTHETIC_RUNNER_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:36:22.6058976Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 49801922863,
+      "jobs": [
+        {
+          "id": 153436051337,
+          "name": "synthetic-orchestration",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run isolated concurrent PostgreSQL acceptance",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T12:57:39.6269315Z",
+              "result": "PYTHON_AND_POSTGRES_VERSION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:39.6397556Z",
+              "result": "NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.2858923Z",
+              "result": "SCRAM_AUTH_AND_ROLE_BOUNDARY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.6154667Z",
+              "result": "EIGHT_CONCURRENT_DELIVERIES_ONE_OWNER=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.6895629Z",
+              "result": "COMPETING_SLOT_BLOCKED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.8392953Z",
+              "result": "NON_OWNER_AND_WRONG_FENCE_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.9154468Z",
+              "result": "RESERVED_NOT_DISCOVERABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:40.9893735Z",
+              "result": "BAD_DIGEST_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:41.2929658Z",
+              "result": "PREPARED_IDENTITY_IMMUTABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:41.5100391Z",
+              "result": "FORCED_FAILURE_ROLLS_BACK_SIX_FAMILIES_AND_JOURNAL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:57:44.0379735Z",
+              "result": "PREPARED_JOURNAL_SURVIVES_SERVER_KILL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:11.2473846Z",
+              "result": "CONCURRENT_RECOVERY_ONE_NEW_FENCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:11.4678333Z",
+              "result": "STALE_FENCE_CANNOT_PUBLISH=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:11.5432857Z",
+              "result": "RECOVERED_PAYLOAD_UNCHANGED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:12.3558787Z",
+              "result": "CONCURRENT_PUBLICATION_ONE_COMMIT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:15.3896854Z",
+              "result": "COMMITTED_JOURNAL_SURVIVES_SERVER_KILL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:15.5425830Z",
+              "result": "COMMITTED_SLOT_NOT_RECLAIMED_OR_REPUBLISHED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:15.6182474Z",
+              "result": "VERIFIER_DISCOVERS_DURABLE_IDENTITY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:15.6949427Z",
+              "result": "WRONG_VERIFICATION_DIGEST_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:15.9147829Z",
+              "result": "CORRUPTED_CONTENT_CANNOT_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:16.3946229Z",
+              "result": "CONCURRENT_VERIFICATION_EXACTLY_ONCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:17.0386223Z",
+              "result": "DUPLICATE_AND_STALE_DELIVERY_SUPPRESSED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:17.8393178Z",
+              "result": "NEXT_SLOT_50_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:18.6475002Z",
+              "result": "NEXT_SLOT_61_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:20.1073302Z",
+              "result": "PRIOR_CONTENT_PRESERVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:20.4130782Z",
+              "result": "DISPOSABLE_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:20.4131227Z",
+              "result": "CHECKS_PASSED=26"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:20.4131546Z",
+              "result": "C106_SYNTHETIC_ORCHESTRATION_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T12:58:20.4213701Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 49805930779,
+      "jobs": [
+        {
+          "id": 153449916706,
+          "name": "synthetic-orchestration",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Run isolated PostgreSQL and HTTPS recovery acceptance",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T13:18:43.5255390Z",
+              "result": "PYTHON_AND_POSTGRES_VERSION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:43.5384744Z",
+              "result": "NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:44.1392009Z",
+              "result": "SCRAM_AUTH_AND_ROLE_BOUNDARY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:44.6405184Z",
+              "result": "EIGHT_CONCURRENT_DELIVERIES_ONE_OWNER=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:44.7410674Z",
+              "result": "COMPETING_SLOT_BLOCKED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:44.8910412Z",
+              "result": "NON_OWNER_AND_WRONG_FENCE_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:44.9643957Z",
+              "result": "RESERVED_NOT_DISCOVERABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:45.0375818Z",
+              "result": "BAD_DIGEST_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:45.4790291Z",
+              "result": "PREPARED_IDENTITY_IMMUTABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:45.6891471Z",
+              "result": "FORCED_FAILURE_ROLLS_BACK_SIX_FAMILIES_AND_JOURNAL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:18:48.3988265Z",
+              "result": "PREPARED_JOURNAL_SURVIVES_SERVER_KILL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:14.9640281Z",
+              "result": "CONCURRENT_RECOVERY_ONE_NEW_FENCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:15.1957970Z",
+              "result": "STALE_FENCE_CANNOT_PUBLISH=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:15.2732294Z",
+              "result": "RECOVERED_PAYLOAD_UNCHANGED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:16.1421379Z",
+              "result": "CONCURRENT_PUBLICATION_ONE_COMMIT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:17.0099996Z",
+              "result": "COMMITTED_JOURNAL_SURVIVES_SERVER_KILL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:17.1626161Z",
+              "result": "COMMITTED_SLOT_NOT_RECLAIMED_OR_REPUBLISHED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:17.2378921Z",
+              "result": "VERIFIER_DISCOVERS_DURABLE_IDENTITY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:17.3141027Z",
+              "result": "WRONG_VERIFICATION_DIGEST_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:17.5287026Z",
+              "result": "CORRUPTED_CONTENT_CANNOT_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:18.0020817Z",
+              "result": "CONCURRENT_VERIFICATION_EXACTLY_ONCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:18.6358512Z",
+              "result": "DUPLICATE_AND_STALE_DELIVERY_SUPPRESSED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:19.4694619Z",
+              "result": "NEXT_SLOT_50_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:20.3012744Z",
+              "result": "NEXT_SLOT_61_COMPLETE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:21.7761361Z",
+              "result": "PRIOR_CONTENT_PRESERVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.1877273Z",
+              "result": "HTTPS_LOOPBACK_AND_CERTIFICATE_VALID=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.2023591Z",
+              "result": "HTTPS_UNTRUSTED_CA_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.2034488Z",
+              "result": "HTTPS_WRONG_HOSTNAME_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.2187369Z",
+              "result": "HTTPS_INVALID_REQUESTS_NO_SQL=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.5298271Z",
+              "result": "HTTPS_RESERVED_AND_PREPARED_NOT_DISCOVERED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.6768980Z",
+              "result": "HTTPS_WRONG_FENCE_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:22.7990525Z",
+              "result": "HTTPS_LOST_POST_COMMIT_ACK_UNKNOWN_CLIENT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:23.4297040Z",
+              "result": "HTTPS_LOST_ACK_SINGLE_COMMIT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:23.9968387Z",
+              "result": "HTTPS_REPUBLICATION_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:26.9564289Z",
+              "result": "HTTPS_COMMIT_SURVIVES_DATABASE_RESTART=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:27.1991252Z",
+              "result": "HTTPS_WRONG_VERIFICATION_DIGEST_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:27.4165970Z",
+              "result": "HTTPS_CORRUPTION_BLOCKS_VERIFICATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:27.7552465Z",
+              "result": "HTTPS_REPLACEMENT_DISCOVERS_AND_VERIFIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:27.8778420Z",
+              "result": "HTTPS_SECOND_REPLACEMENT_NO_COMMITTED_WORK=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:30.6067750Z",
+              "result": "HTTPS_NEXT_SLOT_AND_PRIOR_CONTENT_PRESERVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:30.7978655Z",
+              "result": "HTTPS_LISTENER_CLEANUP=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:30.8067924Z",
+              "result": "HTTPS_TEMPORARY_CERTIFICATES_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:31.0971278Z",
+              "result": "DISPOSABLE_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:31.0971878Z",
+              "result": "CHECKS_PASSED=44"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:31.0972169Z",
+              "result": "C107_SYNTHETIC_HTTPS_RECOVERY_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:19:31.0972546Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 49808981014,
+      "jobs": [
+        {
+          "id": 153460665638,
+          "name": "publisher",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Publish and freeze synthetic database state",
+              "conclusion": "success"
+            },
+            {
+              "name": "Transfer synthetic database snapshots only",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T13:34:26.8081798Z",
+              "result": "A_RUNTIME_AND_NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:27.4365718Z",
+              "result": "A_AUTH_ROLE_BOUNDARIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:28.2600223Z",
+              "result": "A_PRIOR_SCAN_VERIFIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:28.5620629Z",
+              "result": "A_PREPARED_STATE_NO_WRITES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:28.6755777Z",
+              "result": "A_PREPARED_BACKUP_CAPTURED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.3258596Z",
+              "result": "A_ATOMIC_COMMIT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.4306184Z",
+              "result": "A_COMMITTED_BACKUP_CAPTURED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.4307006Z",
+              "result": "A_ARTIFACT_ALLOWLIST=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.6897995Z",
+              "result": "A_DATABASE_REMOVED_BEFORE_TRANSFER=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.6898665Z",
+              "result": "A_CHECKS_PASSED=9"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.6898953Z",
+              "result": "C108_PUBLISHER_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:29.6899243Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        },
+        {
+          "id": 153460910621,
+          "name": "recovery",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Download exact synthetic artifact from this run",
+              "conclusion": "success"
+            },
+            {
+              "name": "Restore and independently recover on fresh runner",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T13:34:38.7475259Z",
+              "result": "B_NO_PUBLISHER_LOCAL_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:38.7476634Z",
+              "result": "B_ARTIFACT_ALLOWLIST=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:38.7477524Z",
+              "result": "B_MANIFEST_MATCHES_PUBLISHER_JOB_OUTPUT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:38.7478348Z",
+              "result": "B_RUN_AND_PAYLOAD_IDENTITY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:38.7479027Z",
+              "result": "B_BOTH_BACKUPS_HASH_VERIFIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:38.7479735Z",
+              "result": "B_TAMPERED_BACKUP_REJECTED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:50.7143756Z",
+              "result": "B_FRESH_RUNTIME_AND_NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:51.3506735Z",
+              "result": "B_RESTORED_ROLE_BOUNDARIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:52.1512307Z",
+              "result": "B_PREPARED_RESTORE_EXACT_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:58.4854299Z",
+              "result": "B_PREPARED_RECOVERY_NEW_FENCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:58.6876184Z",
+              "result": "B_OLD_FENCE_CANNOT_PUBLISH=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:58.8257672Z",
+              "result": "B_PREPARED_RECOVERY_IMMUTABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:59.4991709Z",
+              "result": "B_PREPARED_RECOVERY_PUBLISH_AND_VERIFY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:34:59.7641417Z",
+              "result": "B_PREPARED_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:03.7092241Z",
+              "result": "B_COMMITTED_RESTORE_EXACT_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:03.7751998Z",
+              "result": "B_COMMITTED_IDENTITY_DISCOVERY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:04.4058104Z",
+              "result": "B_COMMITTED_REPUBLICATION_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:04.4795514Z",
+              "result": "B_WRONG_DIGEST_REJECTED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:04.6703040Z",
+              "result": "B_CORRUPTION_BLOCKS_COMPLETION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:04.9343885Z",
+              "result": "B_INDEPENDENT_VERIFICATION_ONCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.5268175Z",
+              "result": "B_NEXT_SLOT_61_AND_PRIOR_RECORDS=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.6772469Z",
+              "result": "B_STALE_AND_DUPLICATE_DELIVERIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.9638340Z",
+              "result": "B_COMMITTED_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.9638951Z",
+              "result": "B_CHECKS_PASSED=23"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.9639139Z",
+              "result": "C108_CROSS_RUNNER_RECOVERY_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:06.9639329Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 49809082091,
+      "jobs": [
+        {
+          "id": 153461344637,
+          "name": "publisher",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Publish and freeze synthetic database state",
+              "conclusion": "success"
+            },
+            {
+              "name": "Transfer synthetic database snapshots only",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T13:35:27.3972114Z",
+              "result": "A_RUNTIME_AND_NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:28.0124515Z",
+              "result": "A_AUTH_ROLE_BOUNDARIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:28.8031184Z",
+              "result": "A_PRIOR_SCAN_VERIFIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:29.0887411Z",
+              "result": "A_PREPARED_STATE_NO_WRITES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:29.1922183Z",
+              "result": "A_PREPARED_BACKUP_CAPTURED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:29.8121472Z",
+              "result": "A_ATOMIC_COMMIT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:29.9135233Z",
+              "result": "A_COMMITTED_BACKUP_CAPTURED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:29.9136045Z",
+              "result": "A_ARTIFACT_ALLOWLIST=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:30.2997123Z",
+              "result": "A_DATABASE_REMOVED_BEFORE_TRANSFER=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:30.3023881Z",
+              "result": "A_CHECKS_PASSED=9"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:30.3024362Z",
+              "result": "C108_PUBLISHER_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:30.3024729Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        },
+        {
+          "id": 153461624148,
+          "name": "recovery",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "conclusion": "success"
+            },
+            {
+              "name": "Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Download exact synthetic artifact from this run",
+              "conclusion": "success"
+            },
+            {
+              "name": "Restore and independently recover on fresh runner",
+              "conclusion": "success"
+            },
+            {
+              "name": "Post Set up exact QA Python",
+              "conclusion": "success"
+            },
+            {
+              "name": "Complete job",
+              "conclusion": "success"
+            }
+          ],
+          "evidence": [
+            {
+              "timestamp": "2026-12-16T13:35:39.8313912Z",
+              "result": "B_NO_PUBLISHER_LOCAL_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:39.8316582Z",
+              "result": "B_ARTIFACT_ALLOWLIST=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:39.8318136Z",
+              "result": "B_MANIFEST_MATCHES_PUBLISHER_JOB_OUTPUT=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:39.8319715Z",
+              "result": "B_RUN_AND_PAYLOAD_IDENTITY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:39.8321453Z",
+              "result": "B_BOTH_BACKUPS_HASH_VERIFIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:39.8322901Z",
+              "result": "B_TAMPERED_BACKUP_REJECTED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:51.4251045Z",
+              "result": "B_FRESH_RUNTIME_AND_NETWORK_ISOLATION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:52.2049689Z",
+              "result": "B_RESTORED_ROLE_BOUNDARIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:53.1625570Z",
+              "result": "B_PREPARED_RESTORE_EXACT_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:59.1381696Z",
+              "result": "B_PREPARED_RECOVERY_NEW_FENCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:59.3919034Z",
+              "result": "B_OLD_FENCE_CANNOT_PUBLISH=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:35:59.5661111Z",
+              "result": "B_PREPARED_RECOVERY_IMMUTABLE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:00.3830808Z",
+              "result": "B_PREPARED_RECOVERY_PUBLISH_AND_VERIFY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:00.6879448Z",
+              "result": "B_PREPARED_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:05.0620896Z",
+              "result": "B_COMMITTED_RESTORE_EXACT_STATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:05.1441794Z",
+              "result": "B_COMMITTED_IDENTITY_DISCOVERY=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:05.9768269Z",
+              "result": "B_COMMITTED_REPUBLICATION_DENIED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:06.0672517Z",
+              "result": "B_WRONG_DIGEST_REJECTED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:06.3205410Z",
+              "result": "B_CORRUPTION_BLOCKS_COMPLETION=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:06.6662194Z",
+              "result": "B_INDEPENDENT_VERIFICATION_ONCE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:08.7286318Z",
+              "result": "B_NEXT_SLOT_61_AND_PRIOR_RECORDS=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:08.9120199Z",
+              "result": "B_STALE_AND_DUPLICATE_DELIVERIES=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:09.2283250Z",
+              "result": "B_COMMITTED_DATABASE_REMOVED=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:09.2284257Z",
+              "result": "B_CHECKS_PASSED=23"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:09.2284812Z",
+              "result": "C108_CROSS_RUNNER_RECOVERY_GATE=PASS"
+            },
+            {
+              "timestamp": "2026-12-16T13:36:09.2285347Z",
+              "result": "PRODUCTION_RELEASE=NO_GO"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
