@@ -1,0 +1,67 @@
+{
+  "stage": "C10.8",
+  "run_id": 49808981014,
+  "conclusion": "success",
+  "workflow": {
+    "path": ".github/workflows/c108-cross-runner-recovery.yml",
+    "commit": "0768eb8001144f8d48a37a67718f9372fa739c5b",
+    "blob": "af09f02b41fab737af95c0871b8959272bcd5364",
+    "unchanged_on_main": true
+  },
+  "scope": "synthetic backup transfer between sequential fresh runners only",
+  "checks": 32,
+  "jobs": [
+    {
+      "id": 153460665638,
+      "name": "publisher",
+      "markers": [
+        "A_RUNTIME_AND_NETWORK_ISOLATION=PASS",
+        "A_AUTH_ROLE_BOUNDARIES=PASS",
+        "A_PRIOR_SCAN_VERIFIED=PASS",
+        "A_PREPARED_STATE_NO_WRITES=PASS",
+        "A_PREPARED_BACKUP_CAPTURED=PASS",
+        "A_ATOMIC_COMMIT=PASS",
+        "A_COMMITTED_BACKUP_CAPTURED=PASS",
+        "A_ARTIFACT_ALLOWLIST=PASS",
+        "A_DATABASE_REMOVED_BEFORE_TRANSFER=PASS",
+        "A_CHECKS_PASSED=9",
+        "C108_PUBLISHER_GATE=PASS",
+        "PRODUCTION_RELEASE=NO_GO"
+      ]
+    },
+    {
+      "id": 153460910621,
+      "name": "recovery",
+      "markers": [
+        "B_NO_PUBLISHER_LOCAL_STATE=PASS",
+        "B_ARTIFACT_ALLOWLIST=PASS",
+        "B_MANIFEST_MATCHES_PUBLISHER_JOB_OUTPUT=PASS",
+        "B_RUN_AND_PAYLOAD_IDENTITY=PASS",
+        "B_BOTH_BACKUPS_HASH_VERIFIED=PASS",
+        "B_TAMPERED_BACKUP_REJECTED=PASS",
+        "B_FRESH_RUNTIME_AND_NETWORK_ISOLATION=PASS",
+        "B_RESTORED_ROLE_BOUNDARIES=PASS",
+        "B_PREPARED_RESTORE_EXACT_STATE=PASS",
+        "B_PREPARED_RECOVERY_NEW_FENCE=PASS",
+        "B_OLD_FENCE_CANNOT_PUBLISH=PASS",
+        "B_PREPARED_RECOVERY_IMMUTABLE=PASS",
+        "B_PREPARED_RECOVERY_PUBLISH_AND_VERIFY=PASS",
+        "B_PREPARED_DATABASE_REMOVED=PASS",
+        "B_COMMITTED_RESTORE_EXACT_STATE=PASS",
+        "B_COMMITTED_IDENTITY_DISCOVERY=PASS",
+        "B_COMMITTED_REPUBLICATION_DENIED=PASS",
+        "B_WRONG_DIGEST_REJECTED=PASS",
+        "B_CORRUPTION_BLOCKS_COMPLETION=PASS",
+        "B_INDEPENDENT_VERIFICATION_ONCE=PASS",
+        "B_NEXT_SLOT_61_AND_PRIOR_RECORDS=PASS",
+        "B_STALE_AND_DUPLICATE_DELIVERIES=PASS",
+        "B_COMMITTED_DATABASE_REMOVED=PASS",
+        "B_CHECKS_PASSED=23",
+        "C108_CROSS_RUNNER_RECOVERY_GATE=PASS",
+        "PRODUCTION_RELEASE=NO_GO"
+      ]
+    }
+  ],
+  "production_release": "NO_GO",
+  "raw_logs": "GitHub retention applies; only strict allowlisted markers copied"
+}
