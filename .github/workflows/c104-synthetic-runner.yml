@@ -1,0 +1,137 @@
+name: C10.4 isolated Python and PostgreSQL QA
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: c104-synthetic-only
+  cancel-in-progress: false
+
+jobs:
+  synthetic-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Set up exact QA Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+      - name: Run isolated synthetic database acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PYTEST'
+          import json, os, secrets, subprocess, sys, time
+
+          assert sys.version_info[:3] == (3, 12, 16), sys.version
+          name = 'c104-pg-' + secrets.token_hex(8)
+          image = 'docker.io/library/postgres:17.12-bookworm'
+          admin, writer, reader = (secrets.token_hex(24) for _ in range(3))
+          checks = []
+
+          def docker(*args, **kwargs):
+              return subprocess.run(['docker', *args], text=True, capture_output=True, timeout=90, **kwargs)
+
+          def must(result):
+              if result.returncode:
+                  raise RuntimeError('Docker or SQL command failed: ' + str(result.returncode))
+              return result.stdout.strip()
+
+          def check(label, condition):
+              if not condition:
+                  raise RuntimeError('FAILED: ' + label)
+              checks.append(label)
+              print(label + '=PASS', flush=True)
+
+          def sql(statement, user='postgres', password=None, expected_error=None):
+              args = ['exec', '-i']
+              env = os.environ.copy()
+              if password is not None:
+                  env['PGPASSWORD'] = password
+                  args += ['-e', 'PGPASSWORD']
+              args += [name, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-U', user, '-d', 'c104_qa']
+              if password is not None:
+                  args += ['-h', '127.0.0.1']
+              r = docker(*args, input=statement, env=env)
+              if expected_error:
+                  return r.returncode != 0 and expected_error in r.stderr
+              return must(r)
+
+          def ready():
+              for _ in range(45):
+                  r = docker('exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'c104_qa')
+                  if r.returncode == 0:
+                      return
+                  time.sleep(2)
+              raise RuntimeError('Database did not become ready')
+
+          families = ('children', 'signals', 'features', 'readiness', 'ledger')
+
+          def payload(run, count, fault=False):
+              statements = ['BEGIN;', f'INSERT INTO qa.parent VALUES ({run},{count});']
+              for table in families:
+                  size = 300 if table == 'ledger' else count
+                  statements.append(f"INSERT INTO qa.{table} SELECT {run}, i, 'synthetic-' || i FROM generate_series(1,{size}) AS i;")
+              if fault:
+                  statements.append('SELECT 1/0;')
+              return '\n'.join(statements + ['COMMIT;'])
+
+          def counts(run):
+              return [int(x) for x in sql(' UNION ALL '.join(f'SELECT count(*) FROM qa.{t} WHERE run_id={run}' for t in ('parent', *families))+';', 'qa_reader', reader).splitlines()]
+
+          def verify(run, n):
+              if counts(run) != [1,n,n,n,n,300]:
+                  return False
+              for table in families:
+                  size = 300 if table == 'ledger' else n
+                  if sql(f"SELECT count(*) FROM (SELECT item_id, value FROM qa.{table} WHERE run_id={run} EXCEPT SELECT i, 'synthetic-' || i FROM generate_series(1,{size}) AS i) AS mismatch;", 'qa_reader', reader) != '0':
+                      return False
+              return sql(f'SELECT symbol_count FROM qa.parent WHERE run_id={run};','qa_reader',reader) == str(n)
+
+          try:
+              must(docker('pull', image))
+              digest = must(docker('image','inspect','--format','{{index .RepoDigests 0}}',image))
+              image_id = must(docker('image','inspect','--format','{{.Id}}',image))
+              print('POSTGRES_IMAGE_DIGEST='+digest, flush=True)
+              env = os.environ.copy(); env['POSTGRES_PASSWORD'] = admin
+              must(docker('run','-d','--name',name,'--network','none','--memory','1g','--cpus','2','--pids-limit','256','-e','POSTGRES_PASSWORD','-e','POSTGRES_DB=c104_qa','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',image_id,env=env))
+              ready()
+              check('PYTHON_3_12_16',sys.version_info[:3] == (3,12,16))
+              version = sql('SHOW server_version_num;')
+              check('POSTGRES_17_12',int(version)//100 == 1700 and int(version)%100 == 12)
+              info = json.loads(must(docker('inspect',name)))[0]
+              check('DATABASE_NETWORK_NONE',info['HostConfig']['NetworkMode']=='none' and not info['HostConfig']['PortBindings'])
+              check('SCRAM_HOST_RULE',sql("SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND auth_method='scram-sha-256' AND error IS NULL;") != '0')
+              sql(f'''CREATE SCHEMA qa;
+              CREATE ROLE qa_writer LOGIN PASSWORD '{writer}';
+              CREATE ROLE qa_reader LOGIN PASSWORD '{reader}';
+              REVOKE ALL ON SCHEMA qa FROM PUBLIC;
+              GRANT USAGE ON SCHEMA qa TO qa_writer,qa_reader;
+              CREATE TABLE qa.parent(run_id integer PRIMARY KEY,symbol_count integer NOT NULL CHECK(symbol_count IN (30,50,61)));'''+ '\n'.join(f'CREATE TABLE qa.{t}(run_id integer REFERENCES qa.parent(run_id),item_id integer NOT NULL,value text NOT NULL,PRIMARY KEY(run_id,item_id));' for t in families)+'''\nGRANT INSERT ON ALL TABLES IN SCHEMA qa TO qa_writer;
+              GRANT SELECT ON ALL TABLES IN SCHEMA qa TO qa_reader;''')
+              check('SCRAM_WRONG_PASSWORD_REJECTED',sql('SELECT 1;', 'qa_writer', secrets.token_hex(24), 'password authentication failed'))
+              check('WRITER_CANNOT_READ',sql('SELECT * FROM qa.parent;', 'qa_writer', writer, '42501'))
+              check('READER_CANNOT_WRITE',sql('INSERT INTO qa.parent VALUES (999,30);', 'qa_reader', reader, '42501'))
+              for n in (30,50,61):
+                  sql(payload(n,n),'qa_writer',writer)
+                  check(f'COMPLETE_{n}_SYMBOL_PUBLICATION',verify(n,n))
+              check('FORCED_TRANSACTION_FAILURE',sql(payload(130,30,True),'qa_writer',writer,'22012'))
+              check('ALL_SIX_FAMILIES_ROLLED_BACK',counts(130)==[0]*6)
+              check('DUPLICATE_REJECTED',sql(payload(50,50),'qa_writer',writer,'23505'))
+              check('DUPLICATE_PRESERVES_CONTENT',verify(50,50))
+              must(docker('restart',name));ready()
+              check('CONTENT_SURVIVES_DATABASE_RESTART',all(verify(n,n) for n in (30,50,61)) and counts(130)==[0]*6)
+          finally:
+              # Remove this run's container and its anonymous database volume only.
+              exists = docker('container','inspect',name)
+              if exists.returncode == 0:
+                  must(docker('rm','-f','-v',name))
+              check('DISPOSABLE_DATABASE_REMOVED',docker('container','inspect',name).returncode != 0)
+          print('CHECKS_PASSED='+str(len(checks)))
+          print('C104_SYNTHETIC_RUNNER_GATE=PASS')
+          print('PRODUCTION_RELEASE=NO_GO')
+          PYTEST
