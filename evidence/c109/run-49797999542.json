@@ -1,0 +1,42 @@
+{
+  "stage": "C10.5",
+  "run_id": 49797999542,
+  "conclusion": "success",
+  "workflow": {
+    "path": ".github/workflows/c104-synthetic-runner.yml",
+    "commit": "eedfd236af34bf2ce55ef8a4b3d83fa96d8f34ac",
+    "blob": "82fda7d212db150d9915b81104da66bbf0cadbe8",
+    "unchanged_on_main": true
+  },
+  "scope": "synthetic only",
+  "checks": 16,
+  "jobs": [
+    {
+      "id": 153422533598,
+      "name": "synthetic-qa",
+      "markers": [
+        "PYTHON_3_12_16=PASS",
+        "POSTGRES_17_12=PASS",
+        "DATABASE_NETWORK_NONE=PASS",
+        "SCRAM_HOST_RULE=PASS",
+        "SCRAM_WRONG_PASSWORD_REJECTED=PASS",
+        "WRITER_CANNOT_READ=PASS",
+        "READER_CANNOT_WRITE=PASS",
+        "COMPLETE_30_SYMBOL_PUBLICATION=PASS",
+        "COMPLETE_50_SYMBOL_PUBLICATION=PASS",
+        "COMPLETE_61_SYMBOL_PUBLICATION=PASS",
+        "FORCED_TRANSACTION_FAILURE=PASS",
+        "ALL_SIX_FAMILIES_ROLLED_BACK=PASS",
+        "DUPLICATE_REJECTED=PASS",
+        "DUPLICATE_PRESERVES_CONTENT=PASS",
+        "CONTENT_SURVIVES_DATABASE_RESTART=PASS",
+        "DISPOSABLE_DATABASE_REMOVED=PASS",
+        "CHECKS_PASSED=16",
+        "C104_SYNTHETIC_RUNNER_GATE=PASS",
+        "PRODUCTION_RELEASE=NO_GO"
+      ]
+    }
+  ],
+  "production_release": "NO_GO",
+  "raw_logs": "GitHub retention applies; only strict allowlisted markers copied"
+}
