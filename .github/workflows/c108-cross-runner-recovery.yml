@@ -1,0 +1,536 @@
+name: C10.8 synthetic cross-runner database recovery QA
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: c108-synthetic-only
+  cancel-in-progress: false
+
+jobs:
+  publisher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      manifest_sha: ${{ steps.publish.outputs.manifest_sha }}
+    steps:
+      - name: Set up exact QA Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+      - name: Publish and freeze synthetic database state
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PYTEST'
+          import concurrent.futures as cf
+          import hashlib, json, os, secrets, subprocess, sys, threading, time
+          
+          assert sys.version_info[:3] == (3, 12, 16)
+          name = 'c108-pg-' + secrets.token_hex(8)
+          image = 'docker.io/library/postgres@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85'
+          admin, worker, verifier = (secrets.token_hex(24) for _ in range(3))
+          checks = []
+          
+          def docker(*args, **kwargs):
+              return subprocess.run(['docker', *args], text=True, capture_output=True, timeout=90, **kwargs)
+          
+          def must(r):
+              if r.returncode:
+                  msg = r.stderr[-1200:]
+                  for value in (admin, worker, verifier):
+                      msg = msg.replace(value, '[REDACTED]')
+                  raise RuntimeError(f'Command failed ({r.returncode}): {msg}')
+              return r.stdout.strip()
+          
+          def check(label, ok):
+              if not ok:
+                  raise RuntimeError('FAILED: ' + label)
+              checks.append(label)
+              print(label + '=PASS', flush=True)
+          
+          def sql(stmt, role='postgres', error=None, password=None):
+              env = os.environ.copy()
+              args = ['exec', '-i']
+              if role != 'postgres':
+                  env['PGPASSWORD'] = password if password is not None else {'qa_worker':worker,'qa_verifier':verifier}[role]
+                  args += ['-e','PGPASSWORD']
+              args += [name,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U',role,'-d','c108_qa']
+              if role != 'postgres':
+                  args += ['-h','127.0.0.1']
+              r = docker(*args, input=stmt, env=env)
+              if error is not None:
+                  return r.returncode != 0 and error in r.stderr
+              return must(r)
+          
+          def ready():
+              for _ in range(45):
+                  if docker('exec',name,'pg_isready','-h','127.0.0.1','-U','postgres','-d','c108_qa').returncode == 0:
+                      return
+                  time.sleep(2)
+              raise RuntimeError('Database did not become ready')
+          
+          def crash_restart():
+              must(docker('kill','--signal=KILL',name))
+              must(docker('start',name))
+              ready()
+              # pg_isready can report readiness before the first authenticated query succeeds.
+              for _ in range(10):
+                  try:
+                      if sql('SELECT 1;') == '1': return
+                  except RuntimeError:
+                      time.sleep(1)
+              raise RuntimeError('Crash restart failed')
+          
+          families = ('children','signals','features','readiness','ledger')
+          
+          def digest(slot,n):
+              return hashlib.sha256(f'{slot}:{n}'.encode()).hexdigest()
+          
+          def claim(slot, owner):
+              return json.loads(sql(f"SELECT qa.claim({slot},'{owner}');",'qa_worker'))
+          
+          def prepare(slot,owner,fence,n,d=None):
+              return sql(f"SELECT qa.prepare({slot},'{owner}',{fence},{n},'{d or digest(slot,n)}');",'qa_worker')
+          
+          def publish(slot,owner,fence,fault=False,error=None):
+              return sql(f"SELECT qa.publish({slot},'{owner}',{fence},{str(fault).lower()});",'qa_worker',error=error)
+          
+          def discover():
+              return json.loads(sql('SELECT qa.discover();','qa_verifier'))
+          
+          def verify(slot,d):
+              return sql(f"SELECT qa.verify({slot},'{d}');",'qa_verifier')
+          
+          def state(slot):
+              return json.loads(sql(f"SELECT coalesce((SELECT to_jsonb(j) FROM qa.journal j WHERE slot={slot}),'null'::jsonb);"))
+          
+          def counts(slot):
+              return [int(x) for x in sql(' UNION ALL '.join(f'SELECT count(*) FROM qa.{t} WHERE slot={slot}' for t in ('parent',*families))+';').splitlines()]
+          
+          def content(slot,n):
+              if counts(slot) != [1,n,n,n,n,300]: return False
+              if sql(f'SELECT n FROM qa.parent WHERE slot={slot};') != str(n): return False
+              for t in families:
+                  size = 300 if t == 'ledger' else n
+                  if sql(f"SELECT count(*) FROM (SELECT item,value FROM qa.{t} WHERE slot={slot} EXCEPT SELECT i,'synthetic-'||i FROM generate_series(1,{size}) i) q;") != '0': return False
+              return True
+          
+          def expire(slot):
+              for _ in range(100):
+                  if sql(f'SELECT (lease_until <= clock_timestamp()) FROM qa.journal WHERE slot={slot};') == 't': return
+                  time.sleep(.5)
+              raise RuntimeError('Lease did not expire naturally')
+          
+          def race(slot, prefix, fn):
+              barrier = threading.Barrier(8)
+              def one(i):
+                  barrier.wait(timeout=15)
+                  return fn(slot, prefix+str(i))
+              with cf.ThreadPoolExecutor(max_workers=8) as pool:
+                  return list(pool.map(one,range(8)))
+          
+          schema = r'''
+          CREATE ROLE qa_owner NOLOGIN;
+          CREATE ROLE qa_worker LOGIN PASSWORD '__WORKER__';
+          CREATE ROLE qa_verifier LOGIN PASSWORD '__VERIFIER__';
+          CREATE SCHEMA qa AUTHORIZATION qa_owner;
+          REVOKE ALL ON SCHEMA qa FROM PUBLIC;
+          GRANT USAGE ON SCHEMA qa TO qa_worker,qa_verifier;
+          SET ROLE qa_owner;
+          CREATE TABLE qa.guard(id integer PRIMARY KEY CHECK(id=1), active_slot bigint, last_slot bigint NOT NULL);
+          INSERT INTO qa.guard VALUES(1,NULL,0);
+          CREATE TABLE qa.journal(slot bigint PRIMARY KEY, owner text NOT NULL, fence bigint NOT NULL CHECK(fence>0),
+           state text NOT NULL CHECK(state IN ('RESERVED','PREPARED','COMMITTED','VERIFIED')),
+           lease_until timestamptz NOT NULL, n integer CHECK(n IN (30,50,61)), digest text,
+           CHECK((state='RESERVED' AND n IS NULL AND digest IS NULL) OR
+           (state<>'RESERVED' AND n IS NOT NULL AND digest IS NOT NULL)));
+          CREATE TABLE qa.parent(slot bigint PRIMARY KEY REFERENCES qa.journal(slot),n integer NOT NULL);
+          '''
+          schema += '\n'.join(f'CREATE TABLE qa.{t}(slot bigint REFERENCES qa.parent(slot),item integer NOT NULL,value text NOT NULL,PRIMARY KEY(slot,item));' for t in families)
+          schema += r'''
+          CREATE FUNCTION qa.claim(s bigint,w text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE;
+          BEGIN
+           IF s IS NULL OR s<=0 OR w IS NULL OR w !~ '^[a-z0-9]+$' THEN RAISE EXCEPTION 'invalid input'; END IF;
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF FOUND AND j.state='VERIFIED' THEN RETURN jsonb_build_object('status','DUPLICATE'); END IF;
+           IF g.active_slot IS NOT NULL THEN
+             IF g.active_slot<>s THEN RETURN jsonb_build_object('status','BUSY'); END IF;
+             IF j.state='COMMITTED' THEN RETURN jsonb_build_object('status','RECOVER_COMMITTED'); END IF;
+             IF j.lease_until>clock_timestamp() THEN RETURN jsonb_build_object('status','BUSY'); END IF;
+             UPDATE qa.journal SET owner=w,fence=fence+1,lease_until=clock_timestamp()+interval '30 seconds' WHERE slot=s RETURNING * INTO j;
+             RETURN jsonb_build_object('status','RECOVER_'||j.state,'fence',j.fence,'digest',j.digest);
+           END IF;
+           IF s<=g.last_slot THEN RETURN jsonb_build_object('status','STALE'); END IF;
+           INSERT INTO qa.journal VALUES(s,w,1,'RESERVED',clock_timestamp()+interval '30 seconds',NULL,NULL);
+           UPDATE qa.guard SET active_slot=s,last_slot=s WHERE id=1;
+           RETURN jsonb_build_object('status','NEW','fence',1);
+          END $$;
+          CREATE FUNCTION qa.prepare(s bigint,w text,f bigint,k integer,d text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR g.active_slot IS DISTINCT FROM s OR j.owner IS DISTINCT FROM w OR j.fence IS DISTINCT FROM f OR j.lease_until<=clock_timestamp() THEN RETURN 'DENIED'; END IF;
+           IF k IS NULL OR k NOT IN (30,50,61) OR d IS DISTINCT FROM encode(sha256(convert_to(s::text||':'||k::text,'UTF8')),'hex') THEN RETURN 'INVALID'; END IF;
+           IF j.state='PREPARED' THEN
+             IF j.n=k AND j.digest=d THEN RETURN 'PREPARED_REPLAY'; ELSE RETURN 'IMMUTABLE'; END IF;
+           END IF;
+           IF j.state<>'RESERVED' THEN RETURN 'DENIED'; END IF;
+           UPDATE qa.journal SET state='PREPARED',n=k,digest=d WHERE slot=s;
+           RETURN 'PREPARED';
+          END $$;
+          CREATE FUNCTION qa.publish(s bigint,w text,f bigint,inject_fault boolean) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE; t text; k integer;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR g.active_slot IS DISTINCT FROM s OR j.owner IS DISTINCT FROM w OR j.fence IS DISTINCT FROM f OR j.lease_until<=clock_timestamp() OR j.state<>'PREPARED' THEN RETURN 'DENIED'; END IF;
+           INSERT INTO qa.parent VALUES(s,j.n);
+           FOREACH t IN ARRAY ARRAY['children','signals','features','readiness','ledger'] LOOP
+             k:=CASE WHEN t='ledger' THEN 300 ELSE j.n END;
+             EXECUTE format('INSERT INTO qa.%I SELECT $1,i,''synthetic-''||i FROM generate_series(1,$2) i',t) USING s,k;
+           END LOOP;
+           UPDATE qa.journal SET state='COMMITTED' WHERE slot=s;
+           IF inject_fault IS TRUE THEN RAISE EXCEPTION 'synthetic rollback' USING ERRCODE='22012'; END IF;
+           RETURN 'COMMITTED';
+          END $$;
+          CREATE FUNCTION qa.discover() RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+           SELECT coalesce((SELECT jsonb_build_object('slot',j.slot,'digest',j.digest,'n',j.n) FROM qa.guard g JOIN qa.journal j ON j.slot=g.active_slot WHERE g.id=1 AND j.state='COMMITTED'),'null'::jsonb)
+          $$;
+          CREATE FUNCTION qa.verify(s bigint,d text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE; t text; k integer; actual bigint; bad bigint;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR j.digest IS DISTINCT FROM d OR d IS NULL THEN RETURN 'DENIED'; END IF;
+           IF j.state='VERIFIED' THEN RETURN 'DUPLICATE'; END IF;
+           IF g.active_slot IS DISTINCT FROM s OR j.state<>'COMMITTED' THEN RETURN 'DENIED'; END IF;
+           IF NOT EXISTS(SELECT 1 FROM qa.parent WHERE slot=s AND n=j.n) THEN RETURN 'MISMATCH'; END IF;
+           FOREACH t IN ARRAY ARRAY['children','signals','features','readiness','ledger'] LOOP
+             k:=CASE WHEN t='ledger' THEN 300 ELSE j.n END;
+             EXECUTE format('SELECT count(*),count(*) FILTER(WHERE item NOT BETWEEN 1 AND $2 OR value<>''synthetic-''||item) FROM qa.%I WHERE slot=$1',t) INTO actual,bad USING s,k;
+             IF actual<>k OR bad<>0 THEN RETURN 'MISMATCH'; END IF;
+           END LOOP;
+           UPDATE qa.journal SET state='VERIFIED' WHERE slot=s;
+           UPDATE qa.guard SET active_slot=NULL WHERE id=1;
+           RETURN 'VERIFIED';
+          END $$;
+          REVOKE ALL ON ALL FUNCTIONS IN SCHEMA qa FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION qa.claim(bigint,text),qa.prepare(bigint,text,bigint,integer,text),qa.publish(bigint,text,bigint,boolean) TO qa_worker;
+          GRANT EXECUTE ON FUNCTION qa.discover(),qa.verify(bigint,text) TO qa_verifier;
+          RESET ROLE;
+          '''
+          
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'c108-transfer'
+          marker=Path(os.environ['RUNNER_TEMP'])/('c108-local-only-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT'])
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          def start():
+              must(docker('pull',image))
+              image_id=must(docker('image','inspect','--format','{{.Id}}',image))
+              env=os.environ.copy();env['POSTGRES_PASSWORD']=admin
+              must(docker('run','-d','--name',name,'--network','none','--memory','1g','--cpus','2','--pids-limit','256','-e','POSTGRES_PASSWORD','-e','POSTGRES_DB=c108_qa','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',image_id,env=env))
+              ready()
+              assert sql('SHOW server_version_num;')=='170012'
+              info=json.loads(must(docker('inspect',name)))[0]
+              assert info['HostConfig']['NetworkMode']=='none' and not info['HostConfig']['PortBindings']
+          def cleanup():
+              if docker('container','inspect',name).returncode==0: must(docker('rm','-f','-v',name))
+              assert docker('container','inspect',name).returncode!=0
+          def dump(filename):
+              r=subprocess.run(['docker','exec',name,'pg_dump','-U','postgres','-d','c108_qa','--schema=qa','--format=custom'],capture_output=True,timeout=90)
+              if r.returncode or not r.stdout.startswith(b'PGDMP'): raise RuntimeError('dump failed')
+              # pg_dump is database-only, excludes cluster roles and login password hashes.
+              # Also reject any literal generated credential in the archive.
+              if any(x.encode() in r.stdout for x in (admin,worker,verifier)): raise RuntimeError('credential in dump')
+              (root/filename).write_bytes(r.stdout)
+              return sha(r.stdout)
+          def restore(filename):
+              data=(root/filename).read_bytes()
+              r=subprocess.run(['docker','exec','-i',name,'pg_restore','--exit-on-error','--single-transaction','-U','postgres','-d','c108_qa'],input=data,capture_output=True,timeout=90)
+              if r.returncode: raise RuntimeError('restore failed')
+          def login_boundaries():
+              return (sql('SELECT 1;','qa_worker')=='1' and sql('SELECT 1;','qa_verifier')=='1'
+                  and sql('SELECT 1;','qa_worker',error='password authentication failed',password=secrets.token_hex(24))
+                  and sql('SELECT * FROM qa.journal;','qa_worker',error='42501')
+                  and sql('SELECT qa.discover();','qa_worker',error='42501')
+                  and sql("SELECT qa.claim(1,'x');",'qa_verifier',error='42501')
+                  and sql('INSERT INTO qa.parent VALUES(1,30);','qa_worker',error='42501'))
+          def identity():
+              return {'run_id':os.environ['GITHUB_RUN_ID'],'attempt':os.environ['GITHUB_RUN_ATTEMPT'],'commit':os.environ['GITHUB_SHA']}
+          
+          root.mkdir(mode=0o700,exist_ok=False)
+          marker.write_text(secrets.token_hex(24))
+          try:
+              start()
+              check('A_RUNTIME_AND_NETWORK_ISOLATION',True)
+              sql(schema.replace('__WORKER__',worker).replace('__VERIFIER__',verifier))
+              check('A_AUTH_ROLE_BOUNDARIES',login_boundaries())
+              c=claim(100,'prior')
+              check('A_PRIOR_SCAN_VERIFIED',c['status']=='NEW' and prepare(100,'prior',c['fence'],30)=='PREPARED' and publish(100,'prior',c['fence'])=='COMMITTED' and verify(100,digest(100,30))=='VERIFIED' and content(100,30))
+              c=claim(101,'publisher')
+              check('A_PREPARED_STATE_NO_WRITES',c['status']=='NEW' and prepare(101,'publisher',c['fence'],50)=='PREPARED' and counts(101)==[0]*6 and discover() is None)
+              h1=dump('prepared.dump')
+              check('A_PREPARED_BACKUP_CAPTURED',len(h1)==64)
+              check('A_ATOMIC_COMMIT',publish(101,'publisher',c['fence'])=='COMMITTED' and content(101,50) and state(101)['state']=='COMMITTED')
+              h2=dump('committed.dump')
+              check('A_COMMITTED_BACKUP_CAPTURED',len(h2)==64 and h1!=h2)
+              manifest={'format':'C108_SYNTHETIC_V1','identity':identity(),'files':{'prepared.dump':h1,'committed.dump':h2},'prior':{'slot':100,'n':30},'pending':{'slot':101,'n':50,'digest':digest(101,50)}}
+              data=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+              (root/'manifest.json').write_bytes(data)
+              check('A_ARTIFACT_ALLOWLIST',set(p.name for p in root.iterdir())=={'prepared.dump','committed.dump','manifest.json'})
+          finally:
+              cleanup()
+              check('A_DATABASE_REMOVED_BEFORE_TRANSFER',True)
+          assert len(checks)==9 and len(set(checks))==9
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('manifest_sha='+sha(data)+'\n')
+          print('A_CHECKS_PASSED=9')
+          print('C108_PUBLISHER_GATE=PASS')
+          print('PRODUCTION_RELEASE=NO_GO')
+          
+          PYTEST
+      - name: Transfer synthetic database snapshots only
+        uses: actions/upload-artifact@v4
+        with:
+          name: c108-synthetic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c108-transfer/prepared.dump
+            ${{ runner.temp }}/c108-transfer/committed.dump
+            ${{ runner.temp }}/c108-transfer/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+  recovery:
+    needs: publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Set up exact QA Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+      - name: Download exact synthetic artifact from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: c108-synthetic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/c108-transfer
+      - name: Restore and independently recover on fresh runner
+        shell: bash
+        env:
+          EXPECTED_MANIFEST_SHA: ${{ needs.publisher.outputs.manifest_sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PYTEST'
+          import concurrent.futures as cf
+          import hashlib, json, os, secrets, subprocess, sys, threading, time
+          
+          assert sys.version_info[:3] == (3, 12, 16)
+          name = 'c108-pg-' + secrets.token_hex(8)
+          image = 'docker.io/library/postgres@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85'
+          admin, worker, verifier = (secrets.token_hex(24) for _ in range(3))
+          checks = []
+          
+          def docker(*args, **kwargs):
+              return subprocess.run(['docker', *args], text=True, capture_output=True, timeout=90, **kwargs)
+          
+          def must(r):
+              if r.returncode:
+                  msg = r.stderr[-1200:]
+                  for value in (admin, worker, verifier):
+                      msg = msg.replace(value, '[REDACTED]')
+                  raise RuntimeError(f'Command failed ({r.returncode}): {msg}')
+              return r.stdout.strip()
+          
+          def check(label, ok):
+              if not ok:
+                  raise RuntimeError('FAILED: ' + label)
+              checks.append(label)
+              print(label + '=PASS', flush=True)
+          
+          def sql(stmt, role='postgres', error=None, password=None):
+              env = os.environ.copy()
+              args = ['exec', '-i']
+              if role != 'postgres':
+                  env['PGPASSWORD'] = password if password is not None else {'qa_worker':worker,'qa_verifier':verifier}[role]
+                  args += ['-e','PGPASSWORD']
+              args += [name,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U',role,'-d','c108_qa']
+              if role != 'postgres':
+                  args += ['-h','127.0.0.1']
+              r = docker(*args, input=stmt, env=env)
+              if error is not None:
+                  return r.returncode != 0 and error in r.stderr
+              return must(r)
+          
+          def ready():
+              for _ in range(45):
+                  if docker('exec',name,'pg_isready','-h','127.0.0.1','-U','postgres','-d','c108_qa').returncode == 0:
+                      return
+                  time.sleep(2)
+              raise RuntimeError('Database did not become ready')
+          
+          def crash_restart():
+              must(docker('kill','--signal=KILL',name))
+              must(docker('start',name))
+              ready()
+              # pg_isready can report readiness before the first authenticated query succeeds.
+              for _ in range(10):
+                  try:
+                      if sql('SELECT 1;') == '1': return
+                  except RuntimeError:
+                      time.sleep(1)
+              raise RuntimeError('Crash restart failed')
+          
+          families = ('children','signals','features','readiness','ledger')
+          
+          def digest(slot,n):
+              return hashlib.sha256(f'{slot}:{n}'.encode()).hexdigest()
+          
+          def claim(slot, owner):
+              return json.loads(sql(f"SELECT qa.claim({slot},'{owner}');",'qa_worker'))
+          
+          def prepare(slot,owner,fence,n,d=None):
+              return sql(f"SELECT qa.prepare({slot},'{owner}',{fence},{n},'{d or digest(slot,n)}');",'qa_worker')
+          
+          def publish(slot,owner,fence,fault=False,error=None):
+              return sql(f"SELECT qa.publish({slot},'{owner}',{fence},{str(fault).lower()});",'qa_worker',error=error)
+          
+          def discover():
+              return json.loads(sql('SELECT qa.discover();','qa_verifier'))
+          
+          def verify(slot,d):
+              return sql(f"SELECT qa.verify({slot},'{d}');",'qa_verifier')
+          
+          def state(slot):
+              return json.loads(sql(f"SELECT coalesce((SELECT to_jsonb(j) FROM qa.journal j WHERE slot={slot}),'null'::jsonb);"))
+          
+          def counts(slot):
+              return [int(x) for x in sql(' UNION ALL '.join(f'SELECT count(*) FROM qa.{t} WHERE slot={slot}' for t in ('parent',*families))+';').splitlines()]
+          
+          def content(slot,n):
+              if counts(slot) != [1,n,n,n,n,300]: return False
+              if sql(f'SELECT n FROM qa.parent WHERE slot={slot};') != str(n): return False
+              for t in families:
+                  size = 300 if t == 'ledger' else n
+                  if sql(f"SELECT count(*) FROM (SELECT item,value FROM qa.{t} WHERE slot={slot} EXCEPT SELECT i,'synthetic-'||i FROM generate_series(1,{size}) i) q;") != '0': return False
+              return True
+          
+          def expire(slot):
+              for _ in range(100):
+                  if sql(f'SELECT (lease_until <= clock_timestamp()) FROM qa.journal WHERE slot={slot};') == 't': return
+                  time.sleep(.5)
+              raise RuntimeError('Lease did not expire naturally')
+          
+          def race(slot, prefix, fn):
+              barrier = threading.Barrier(8)
+              def one(i):
+                  barrier.wait(timeout=15)
+                  return fn(slot, prefix+str(i))
+              with cf.ThreadPoolExecutor(max_workers=8) as pool:
+                  return list(pool.map(one,range(8)))
+          
+          
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'c108-transfer'
+          marker=Path(os.environ['RUNNER_TEMP'])/('c108-local-only-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT'])
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          def start():
+              must(docker('pull',image))
+              image_id=must(docker('image','inspect','--format','{{.Id}}',image))
+              env=os.environ.copy();env['POSTGRES_PASSWORD']=admin
+              must(docker('run','-d','--name',name,'--network','none','--memory','1g','--cpus','2','--pids-limit','256','-e','POSTGRES_PASSWORD','-e','POSTGRES_DB=c108_qa','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',image_id,env=env))
+              ready()
+              assert sql('SHOW server_version_num;')=='170012'
+              info=json.loads(must(docker('inspect',name)))[0]
+              assert info['HostConfig']['NetworkMode']=='none' and not info['HostConfig']['PortBindings']
+          def cleanup():
+              if docker('container','inspect',name).returncode==0: must(docker('rm','-f','-v',name))
+              assert docker('container','inspect',name).returncode!=0
+          def dump(filename):
+              r=subprocess.run(['docker','exec',name,'pg_dump','-U','postgres','-d','c108_qa','--schema=qa','--format=custom'],capture_output=True,timeout=90)
+              if r.returncode or not r.stdout.startswith(b'PGDMP'): raise RuntimeError('dump failed')
+              # pg_dump is database-only, excludes cluster roles and login password hashes.
+              # Also reject any literal generated credential in the archive.
+              if any(x.encode() in r.stdout for x in (admin,worker,verifier)): raise RuntimeError('credential in dump')
+              (root/filename).write_bytes(r.stdout)
+              return sha(r.stdout)
+          def restore(filename):
+              data=(root/filename).read_bytes()
+              r=subprocess.run(['docker','exec','-i',name,'pg_restore','--exit-on-error','--single-transaction','-U','postgres','-d','c108_qa'],input=data,capture_output=True,timeout=90)
+              if r.returncode: raise RuntimeError('restore failed')
+          def login_boundaries():
+              return (sql('SELECT 1;','qa_worker')=='1' and sql('SELECT 1;','qa_verifier')=='1'
+                  and sql('SELECT 1;','qa_worker',error='password authentication failed',password=secrets.token_hex(24))
+                  and sql('SELECT * FROM qa.journal;','qa_worker',error='42501')
+                  and sql('SELECT qa.discover();','qa_worker',error='42501')
+                  and sql("SELECT qa.claim(1,'x');",'qa_verifier',error='42501')
+                  and sql('INSERT INTO qa.parent VALUES(1,30);','qa_worker',error='42501'))
+          def identity():
+              return {'run_id':os.environ['GITHUB_RUN_ID'],'attempt':os.environ['GITHUB_RUN_ATTEMPT'],'commit':os.environ['GITHUB_SHA']}
+          
+          check('B_NO_PUBLISHER_LOCAL_STATE',not marker.exists())
+          check('B_ARTIFACT_ALLOWLIST',root.is_dir() and set(p.name for p in root.iterdir())=={'prepared.dump','committed.dump','manifest.json'} and all(p.is_file() and not p.is_symlink() for p in root.iterdir()))
+          data=(root/'manifest.json').read_bytes()
+          anchor=os.environ['EXPECTED_MANIFEST_SHA']
+          check('B_MANIFEST_MATCHES_PUBLISHER_JOB_OUTPUT',len(anchor)==64 and sha(data)==anchor)
+          m=json.loads(data)
+          check('B_RUN_AND_PAYLOAD_IDENTITY',m=={'format':'C108_SYNTHETIC_V1','identity':identity(),'files':m['files'],'prior':{'slot':100,'n':30},'pending':{'slot':101,'n':50,'digest':digest(101,50)}} and set(m['files'])=={'prepared.dump','committed.dump'})
+          def valid_bytes(filename,data):
+              return data.startswith(b'PGDMP') and sha(data)==m['files'][filename]
+          check('B_BOTH_BACKUPS_HASH_VERIFIED',all(valid_bytes(f,(root/f).read_bytes()) for f in m['files']))
+          original=(root/'prepared.dump').read_bytes()
+          check('B_TAMPERED_BACKUP_REJECTED',not valid_bytes('prepared.dump',original[:-1]+bytes([original[-1]^1])))
+          def fresh_roles():
+              sql("CREATE ROLE qa_owner NOLOGIN; CREATE ROLE qa_worker LOGIN PASSWORD '"+worker+"'; CREATE ROLE qa_verifier LOGIN PASSWORD '"+verifier+"';")
+          try:
+              start()
+              check('B_FRESH_RUNTIME_AND_NETWORK_ISOLATION',True)
+              fresh_roles()
+              restore('prepared.dump')
+              check('B_RESTORED_ROLE_BOUNDARIES',login_boundaries())
+              check('B_PREPARED_RESTORE_EXACT_STATE',state(101)['state']=='PREPARED' and state(101)['fence']==1 and state(101)['digest']==digest(101,50) and counts(101)==[0]*6 and discover() is None and content(100,30))
+              expire(101)
+              c=claim(101,'replacement')
+              check('B_PREPARED_RECOVERY_NEW_FENCE',c['status']=='RECOVER_PREPARED' and c['fence']==2 and c['digest']==digest(101,50))
+              check('B_OLD_FENCE_CANNOT_PUBLISH',publish(101,'publisher',1)=='DENIED' and publish(101,'replacement',1)=='DENIED' and counts(101)==[0]*6)
+              check('B_PREPARED_RECOVERY_IMMUTABLE',prepare(101,'replacement',2,61)=='IMMUTABLE' and prepare(101,'replacement',2,50)=='PREPARED_REPLAY')
+              check('B_PREPARED_RECOVERY_PUBLISH_AND_VERIFY',publish(101,'replacement',2)=='COMMITTED' and content(101,50) and verify(101,digest(101,50))=='VERIFIED' and claim(101,'again')['status']=='DUPLICATE')
+          finally:
+              cleanup()
+              check('B_PREPARED_DATABASE_REMOVED',True)
+          # Independently restore the original committed snapshot in another fresh database.
+          name='c108-pg-'+secrets.token_hex(8)
+          admin,worker,verifier=(secrets.token_hex(24) for _ in range(3))
+          try:
+              start()
+              fresh_roles()
+              restore('committed.dump')
+              check('B_COMMITTED_RESTORE_EXACT_STATE',login_boundaries() and state(101)['state']=='COMMITTED' and content(101,50) and content(100,30))
+              recovered=discover()
+              check('B_COMMITTED_IDENTITY_DISCOVERY',recovered==m['pending'])
+              check('B_COMMITTED_REPUBLICATION_DENIED',claim(101,'replacement')['status']=='RECOVER_COMMITTED' and claim(102,'next')['status']=='BUSY' and publish(101,'publisher',1)=='DENIED' and content(101,50))
+              check('B_WRONG_DIGEST_REJECTED',verify(101,'0'*64)=='DENIED')
+              sql("UPDATE qa.ledger SET value='corrupt' WHERE slot=101 AND item=1;")
+              check('B_CORRUPTION_BLOCKS_COMPLETION',verify(101,recovered['digest'])=='MISMATCH' and state(101)['state']=='COMMITTED')
+              sql("UPDATE qa.ledger SET value='synthetic-1' WHERE slot=101 AND item=1;")
+              check('B_INDEPENDENT_VERIFICATION_ONCE',verify(101,recovered['digest'])=='VERIFIED' and verify(101,recovered['digest'])=='DUPLICATE' and discover() is None)
+              c=claim(102,'next')
+              check('B_NEXT_SLOT_61_AND_PRIOR_RECORDS',c['status']=='NEW' and prepare(102,'next',c['fence'],61)=='PREPARED' and publish(102,'next',c['fence'])=='COMMITTED' and verify(102,digest(102,61))=='VERIFIED' and all(content(s,n) for s,n in ((100,30),(101,50),(102,61))))
+              check('B_STALE_AND_DUPLICATE_DELIVERIES',claim(99,'again')['status']=='STALE' and claim(101,'again')['status']=='DUPLICATE')
+          finally:
+              cleanup()
+              check('B_COMMITTED_DATABASE_REMOVED',True)
+          assert len(checks)==23 and len(set(checks))==23
+          print('B_CHECKS_PASSED=23')
+          print('C108_CROSS_RUNNER_RECOVERY_GATE=PASS')
+          print('PRODUCTION_RELEASE=NO_GO')
+          
+          PYTEST
