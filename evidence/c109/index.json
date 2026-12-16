@@ -1,0 +1,81 @@
+{
+  "stage": "C10.9",
+  "date": "2026-12-16",
+  "scope": "public synthetic QA only; not production acceptance",
+  "runs": [
+    {
+      "path": "evidence/c109/run-49797999542.json",
+      "blob": "93abd268f5bfe5afa6b9f1cfd4ee70bc2e820537",
+      "run_id": 49797999542,
+      "stage": "C10.5",
+      "checks": 16,
+      "workflow": {
+        "path": ".github/workflows/c104-synthetic-runner.yml",
+        "commit": "eedfd236af34bf2ce55ef8a4b3d83fa96d8f34ac",
+        "blob": "82fda7d212db150d9915b81104da66bbf0cadbe8",
+        "unchanged_on_main": true
+      }
+    },
+    {
+      "path": "evidence/c109/run-49801922863.json",
+      "blob": "bc79db91394d603a2f8e5526ba5d9789dcad3f09",
+      "run_id": 49801922863,
+      "stage": "C10.6",
+      "checks": 26,
+      "workflow": {
+        "path": ".github/workflows/c106-synthetic-orchestration.yml",
+        "commit": "8efcdc7fb8d464ff595147b56b8c3280684f2614",
+        "blob": "d748f8c632cc059a8c9ed23d4ff1caf8519650fc",
+        "unchanged_on_main": true
+      }
+    },
+    {
+      "path": "evidence/c109/run-49805930779.json",
+      "blob": "c3840b634c86604db03853c25b5bb5d88992f59e",
+      "run_id": 49805930779,
+      "stage": "C10.7",
+      "checks": 44,
+      "workflow": {
+        "path": ".github/workflows/c107-synthetic-https-recovery.yml",
+        "commit": "d409107862fea12fdf860278187394266cbc5644",
+        "blob": "af593fd5f0501ef94a603fa15cbc7e6348197138",
+        "unchanged_on_main": true
+      }
+    },
+    {
+      "path": "evidence/c109/run-49808981014.json",
+      "blob": "62f1b83b1543fb6b4943f9c77be0ce6f18237002",
+      "run_id": 49808981014,
+      "stage": "C10.8",
+      "checks": 32,
+      "workflow": {
+        "path": ".github/workflows/c108-cross-runner-recovery.yml",
+        "commit": "0768eb8001144f8d48a37a67718f9372fa739c5b",
+        "blob": "af09f02b41fab737af95c0871b8959272bcd5364",
+        "unchanged_on_main": true
+      }
+    },
+    {
+      "path": "evidence/c109/run-49809082091.json",
+      "blob": "5c4322435e8c781d56757e5eeb3342fb19878895",
+      "run_id": 49809082091,
+      "stage": "C10.8",
+      "checks": 32,
+      "workflow": {
+        "path": ".github/workflows/c108-cross-runner-recovery.yml",
+        "commit": "0768eb8001144f8d48a37a67718f9372fa739c5b",
+        "blob": "af09f02b41fab737af95c0871b8959272bcd5364",
+        "unchanged_on_main": true
+      }
+    }
+  ],
+  "total_check_executions": 150,
+  "distinct_workflow_versions": 4,
+  "production_release": "NO_GO",
+  "limitations": [
+    "Repeated regression tests included in totals",
+    "Raw logs and temporary artifacts are not preserved by this index",
+    "Cross-runner restore is sequential, not concurrent shared database access",
+    "No authentic application source or production data included"
+  ]
+}
