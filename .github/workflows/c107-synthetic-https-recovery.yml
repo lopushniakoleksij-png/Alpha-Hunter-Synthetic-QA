@@ -1,0 +1,460 @@
+name: C10.7 synthetic HTTPS publication recovery QA
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: c107-synthetic-only
+  cancel-in-progress: false
+
+jobs:
+  synthetic-orchestration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Set up exact QA Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+      - name: Run isolated PostgreSQL and HTTPS recovery acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PYTEST'
+          import concurrent.futures as cf
+          import hashlib, json, os, secrets, subprocess, sys, threading, time
+
+          assert sys.version_info[:3] == (3, 12, 16)
+          name = 'c107-pg-' + secrets.token_hex(8)
+          image = 'docker.io/library/postgres@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85'
+          admin, worker, verifier = (secrets.token_hex(24) for _ in range(3))
+          checks = []
+
+          def docker(*args, **kwargs):
+              return subprocess.run(['docker', *args], text=True, capture_output=True, timeout=90, **kwargs)
+
+          def must(r):
+              if r.returncode:
+                  msg = r.stderr[-1200:]
+                  for value in (admin, worker, verifier):
+                      msg = msg.replace(value, '[REDACTED]')
+                  raise RuntimeError(f'Command failed ({r.returncode}): {msg}')
+              return r.stdout.strip()
+
+          def check(label, ok):
+              if not ok:
+                  raise RuntimeError('FAILED: ' + label)
+              checks.append(label)
+              print(label + '=PASS', flush=True)
+
+          def sql(stmt, role='postgres', error=None, password=None):
+              env = os.environ.copy()
+              args = ['exec', '-i']
+              if role != 'postgres':
+                  env['PGPASSWORD'] = password if password is not None else {'qa_worker':worker,'qa_verifier':verifier}[role]
+                  args += ['-e','PGPASSWORD']
+              args += [name,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U',role,'-d','c107_qa']
+              if role != 'postgres':
+                  args += ['-h','127.0.0.1']
+              r = docker(*args, input=stmt, env=env)
+              if error is not None:
+                  return r.returncode != 0 and error in r.stderr
+              return must(r)
+
+          def ready():
+              for _ in range(45):
+                  if docker('exec',name,'pg_isready','-h','127.0.0.1','-U','postgres','-d','c107_qa').returncode == 0:
+                      return
+                  time.sleep(2)
+              raise RuntimeError('Database did not become ready')
+
+          def crash_restart():
+              must(docker('kill','--signal=KILL',name))
+              must(docker('start',name))
+              ready()
+              # pg_isready can report readiness before the first authenticated query succeeds.
+              for _ in range(10):
+                  try:
+                      if sql('SELECT 1;') == '1': return
+                  except RuntimeError:
+                      time.sleep(1)
+              raise RuntimeError('Crash restart failed')
+
+          families = ('children','signals','features','readiness','ledger')
+
+          def digest(slot,n):
+              return hashlib.sha256(f'{slot}:{n}'.encode()).hexdigest()
+
+          def claim(slot, owner):
+              return json.loads(sql(f"SELECT qa.claim({slot},'{owner}');",'qa_worker'))
+
+          def prepare(slot,owner,fence,n,d=None):
+              return sql(f"SELECT qa.prepare({slot},'{owner}',{fence},{n},'{d or digest(slot,n)}');",'qa_worker')
+
+          def publish(slot,owner,fence,fault=False,error=None):
+              return sql(f"SELECT qa.publish({slot},'{owner}',{fence},{str(fault).lower()});",'qa_worker',error=error)
+
+          def discover():
+              return json.loads(sql('SELECT qa.discover();','qa_verifier'))
+
+          def verify(slot,d):
+              return sql(f"SELECT qa.verify({slot},'{d}');",'qa_verifier')
+
+          def state(slot):
+              return json.loads(sql(f"SELECT coalesce((SELECT to_jsonb(j) FROM qa.journal j WHERE slot={slot}),'null'::jsonb);"))
+
+          def counts(slot):
+              return [int(x) for x in sql(' UNION ALL '.join(f'SELECT count(*) FROM qa.{t} WHERE slot={slot}' for t in ('parent',*families))+';').splitlines()]
+
+          def content(slot,n):
+              if counts(slot) != [1,n,n,n,n,300]: return False
+              if sql(f'SELECT n FROM qa.parent WHERE slot={slot};') != str(n): return False
+              for t in families:
+                  size = 300 if t == 'ledger' else n
+                  if sql(f"SELECT count(*) FROM (SELECT item,value FROM qa.{t} WHERE slot={slot} EXCEPT SELECT i,'synthetic-'||i FROM generate_series(1,{size}) i) q;") != '0': return False
+              return True
+
+          def expire(slot):
+              for _ in range(100):
+                  if sql(f'SELECT (lease_until <= clock_timestamp()) FROM qa.journal WHERE slot={slot};') == 't': return
+                  time.sleep(.5)
+              raise RuntimeError('Lease did not expire naturally')
+
+          def race(slot, prefix, fn):
+              barrier = threading.Barrier(8)
+              def one(i):
+                  barrier.wait(timeout=15)
+                  return fn(slot, prefix+str(i))
+              with cf.ThreadPoolExecutor(max_workers=8) as pool:
+                  return list(pool.map(one,range(8)))
+
+
+          # C10.7: real local TLS transport inside the independent cloud runner.
+          import hmac, http.client, http.server, re, socket, ssl, tempfile
+          from pathlib import Path
+
+          def transport_qa():
+              wt, vt = secrets.token_hex(32), secrets.token_hex(32)
+              calls = {'publish':0,'discover':0,'verify':0}
+              mutex=threading.Lock()
+              lost=threading.Event()
+              with tempfile.TemporaryDirectory(prefix='c107-') as temp:
+                  root=Path(temp)
+                  ca=root/'ca.pem'; cak=root/'ca.key'
+                  cert=root/'server.pem'; key=root/'server.key'; csr=root/'server.csr'
+                  ext=root/'extensions.cnf'
+                  ext.write_text('subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n')
+                  def openssl(*args):
+                      p=subprocess.run(['openssl',*map(str,args)],capture_output=True,text=True,timeout=30)
+                      if p.returncode: raise RuntimeError('TLS certificate generation failed')
+                  openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=Synthetic QA CA','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout',cak,'-out',ca)
+                  openssl('req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=localhost','-keyout',key,'-out',csr)
+                  openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',cak,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
+                  ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                  ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+                  ctx.load_cert_chain(cert,key)
+                  client_ctx=ssl.create_default_context(cafile=str(ca))
+                  client_ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+
+                  class Handler(http.server.BaseHTTPRequestHandler):
+                      def log_message(self,*args): pass
+                      def reply(self,status,obj):
+                          raw=json.dumps(obj).encode()
+                          self.send_response(status)
+                          self.send_header('Content-Type','application/json')
+                          self.send_header('Content-Length',str(len(raw)))
+                          self.end_headers()
+                          self.wfile.write(raw)
+                      def do_GET(self): self.reply(405,{'error':'method'})
+                      def do_POST(self):
+                          route=self.path
+                          if route not in ('/publish','/discover','/verify'):
+                              return self.reply(404,{'error':'route'})
+                          token=wt if route=='/publish' else vt
+                          if not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+token):
+                              return self.reply(403,{'error':'auth'})
+                          try:
+                              size=int(self.headers.get('Content-Length','0'))
+                              if not 0<size<=2048: raise ValueError()
+                              obj=json.loads(self.rfile.read(size))
+                              if not isinstance(obj,dict): raise ValueError()
+                              if route=='/publish':
+                                  if set(obj)!= {'slot','owner','fence'} or type(obj['slot']) is not int or obj['slot']!=103 or obj['owner']!='httpsworker' or type(obj['fence']) is not int or not 1<=obj['fence']<=100: raise ValueError()
+                              elif route=='/discover':
+                                  if obj: raise ValueError()
+                              elif set(obj)!= {'slot','digest'} or type(obj['slot']) is not int or not 1<=obj['slot']<=10000 or not isinstance(obj['digest'],str) or not re.fullmatch('[0-9a-f]{64}',obj['digest']): raise ValueError()
+                          except (ValueError,TypeError,KeyError):
+                              return self.reply(400,{'error':'payload'})
+                          with mutex: calls[route[1:]]+=1
+                          try:
+                              if route=='/publish':
+                                  result=publish(obj['slot'],obj['owner'],obj['fence'])
+                                  if result=='COMMITTED' and not lost.is_set():
+                                      lost.set()
+                                      # SQL has committed; send absolutely no HTTP response.
+                                      self.close_connection=True
+                                      self.connection.shutdown(socket.SHUT_RDWR)
+                                      self.connection.close()
+                                      return
+                              elif route=='/discover':
+                                  return self.reply(200,{'identity':discover()})
+                              else:
+                                  result=verify(obj['slot'],obj['digest'])
+                              return self.reply(200,{'result':result})
+                          except Exception:
+                              self.close_connection=True
+                              # Never disclose raw database errors or credentials.
+                              try: self.reply(500,{'error':'internal'})
+                              except OSError: pass
+                  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+                  server.socket=ctx.wrap_socket(server.socket,server_side=True)
+                  thread=threading.Thread(target=server.serve_forever,daemon=True)
+                  thread.start()
+                  port=server.server_address[1]
+                  def request(route,obj,token,context=client_ctx,host='localhost',method='POST'):
+                      conn=http.client.HTTPSConnection(host,port,context=context,timeout=10)
+                      try:
+                          conn.request(method,route,body=json.dumps(obj),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+                          r=conn.getresponse()
+                          return r.status,json.loads(r.read())
+                      finally: conn.close()
+
+                  child=r'''
+          import http.client,json,os,ssl,sys
+          from pathlib import Path
+          assert not list(Path.cwd().iterdir())
+          mode=sys.argv[1]
+          ctx=ssl.create_default_context(cafile=os.environ['QA_CA'])
+          ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+          def call(route,body):
+              c=http.client.HTTPSConnection('localhost',int(os.environ['QA_PORT']),context=ctx,timeout=10)
+              try:
+                  c.request('POST',route,body=json.dumps(body),headers={'Authorization':'Bearer '+os.environ['QA_TOKEN'],'Content-Type':'application/json'})
+                  r=c.getresponse()
+                  if r.status!=200: raise RuntimeError('unexpected status')
+                  return json.loads(r.read())
+              finally: c.close()
+          if mode=='publisher':
+              try:
+                  call('/publish',{'slot':103,'owner':'httpsworker','fence':int(os.environ['QA_FENCE'])})
+              except (http.client.RemoteDisconnected,ConnectionResetError,ssl.SSLEOFError):
+                  print('PUBLICATION_OUTCOME_UNKNOWN',flush=True)
+                  os._exit(73)
+              raise RuntimeError('expected lost acknowledgement')
+          assert mode=='verifier' and 'QA_FENCE' not in os.environ
+          identity=call('/discover',{})['identity']
+          if identity is None:
+              print(json.dumps({'result':'NO_COMMITTED_WORK'}))
+          else:
+              assert set(identity)=={'slot','n','digest'}
+              result=call('/verify',{'slot':identity['slot'],'digest':identity['digest']})['result']
+              print(json.dumps({'identity':identity,'result':result}))
+          '''
+                  def process(mode,token,fence=None):
+                      with tempfile.TemporaryDirectory(dir=root,prefix=mode+'-') as wd:
+                          env={'QA_CA':str(ca),'QA_PORT':str(port),'QA_TOKEN':token,'LC_ALL':'C.UTF-8'}
+                          if fence is not None: env['QA_FENCE']=str(fence)
+                          return subprocess.run([sys.executable,'-I','-B','-c',child,mode],env=env,cwd=wd,capture_output=True,text=True,timeout=30)
+                  try:
+                      check('HTTPS_LOOPBACK_AND_CERTIFICATE_VALID',server.server_address[0]=='127.0.0.1' and request('/discover',{},vt)==(200,{'identity':None}))
+                      for label,context,host in [('HTTPS_UNTRUSTED_CA_DENIED',ssl.create_default_context(),'localhost'),('HTTPS_WRONG_HOSTNAME_DENIED',client_ctx,'127.0.0.1')]:
+                          before=dict(calls)
+                          denied=False
+                          try: request('/discover',{},vt,context,host)
+                          except ssl.SSLCertVerificationError: denied=True
+                          check(label,denied and calls==before)
+                      before=dict(calls)
+                      check('HTTPS_ROLE_TOKENS_SEPARATED',request('/publish',{},vt)[0]==403 and request('/discover',{},wt)[0]==403 and request('/verify',{},wt)[0]==403 and request('/discover',{},'')[0]==403 and calls==before)
+                      check('HTTPS_INVALID_REQUESTS_NO_SQL',request('/discover',{'extra':1},vt)[0]==400 and request('/publish',{'slot':True,'owner':'httpsworker','fence':1},wt)[0]==400 and request('/bogus',{},vt)[0]==404 and request('/discover',{},vt,method='GET')[0]==405 and calls==before)
+                      c=claim(103,'httpsworker'); fence=c['fence']
+                      check('HTTPS_RESERVED_AND_PREPARED_NOT_DISCOVERED',c['status']=='NEW' and request('/discover',{},vt)==(200,{'identity':None}) and prepare(103,'httpsworker',fence,50)=='PREPARED' and request('/discover',{},vt)==(200,{'identity':None}))
+                      check('HTTPS_WRONG_FENCE_DENIED',request('/publish',{'slot':103,'owner':'httpsworker','fence':fence+1},wt)==(200,{'result':'DENIED'}) and counts(103)==[0]*6)
+                      before=calls['publish']
+                      p=process('publisher',wt,fence)
+                      check('HTTPS_LOST_POST_COMMIT_ACK_UNKNOWN_CLIENT',p.returncode==73 and p.stdout.strip()=='PUBLICATION_OUTCOME_UNKNOWN' and lost.is_set() and calls['publish']==before+1)
+                      check('HTTPS_LOST_ACK_SINGLE_COMMIT',state(103)['state']=='COMMITTED' and content(103,50) and claim(104,'competing')['status']=='BUSY')
+                      check('HTTPS_REPUBLICATION_DENIED',request('/publish',{'slot':103,'owner':'httpsworker','fence':fence},wt)==(200,{'result':'DENIED'}) and content(103,50))
+                      del p,c,fence
+                      crash_restart()
+                      check('HTTPS_COMMIT_SURVIVES_DATABASE_RESTART',state(103)['state']=='COMMITTED' and content(103,50))
+                      check('HTTPS_WRONG_VERIFICATION_DIGEST_DENIED',request('/verify',{'slot':103,'digest':'0'*64},vt)==(200,{'result':'DENIED'}) and state(103)['state']=='COMMITTED')
+                      sql("UPDATE qa.ledger SET value='corrupt' WHERE slot=103 AND item=1;")
+                      check('HTTPS_CORRUPTION_BLOCKS_VERIFICATION',request('/verify',{'slot':103,'digest':digest(103,50)},vt)==(200,{'result':'MISMATCH'}) and state(103)['state']=='COMMITTED')
+                      sql("UPDATE qa.ledger SET value='synthetic-1' WHERE slot=103 AND item=1;")
+                      before=dict(calls)
+                      v=process('verifier',vt)
+                      check('HTTPS_REPLACEMENT_DISCOVERS_AND_VERIFIES',v.returncode==0 and json.loads(v.stdout)=={'identity':{'slot':103,'n':50,'digest':digest(103,50)},'result':'VERIFIED'} and calls['publish']==before['publish'] and calls['discover']==before['discover']+1 and calls['verify']==before['verify']+1 and state(103)['state']=='VERIFIED')
+                      before=dict(calls)
+                      v=process('verifier',vt)
+                      check('HTTPS_SECOND_REPLACEMENT_NO_COMMITTED_WORK',v.returncode==0 and json.loads(v.stdout)=={'result':'NO_COMMITTED_WORK'} and calls['verify']==before['verify'] and calls['publish']==before['publish'])
+                      c=claim(104,'next')
+                      check('HTTPS_NEXT_SLOT_AND_PRIOR_CONTENT_PRESERVED',c['status']=='NEW' and prepare(104,'next',c['fence'],61)=='PREPARED' and publish(104,'next',c['fence'])=='COMMITTED' and verify(104,digest(104,61))=='VERIFIED' and all(content(s,n) for s,n in ((100,30),(101,50),(102,61),(103,50),(104,61))))
+                  finally:
+                      server.shutdown()
+                      server.server_close()
+                      thread.join(timeout=10)
+                  with socket.socket() as probe:
+                      probe.settimeout(2)
+                      check('HTTPS_LISTENER_CLEANUP',not thread.is_alive() and probe.connect_ex(('127.0.0.1',port))!=0)
+              check('HTTPS_TEMPORARY_CERTIFICATES_REMOVED',not root.exists())
+
+          schema = r'''
+          CREATE ROLE qa_owner NOLOGIN;
+          CREATE ROLE qa_worker LOGIN PASSWORD '__WORKER__';
+          CREATE ROLE qa_verifier LOGIN PASSWORD '__VERIFIER__';
+          CREATE SCHEMA qa AUTHORIZATION qa_owner;
+          REVOKE ALL ON SCHEMA qa FROM PUBLIC;
+          GRANT USAGE ON SCHEMA qa TO qa_worker,qa_verifier;
+          SET ROLE qa_owner;
+          CREATE TABLE qa.guard(id integer PRIMARY KEY CHECK(id=1), active_slot bigint, last_slot bigint NOT NULL);
+          INSERT INTO qa.guard VALUES(1,NULL,0);
+          CREATE TABLE qa.journal(slot bigint PRIMARY KEY, owner text NOT NULL, fence bigint NOT NULL CHECK(fence>0),
+           state text NOT NULL CHECK(state IN ('RESERVED','PREPARED','COMMITTED','VERIFIED')),
+           lease_until timestamptz NOT NULL, n integer CHECK(n IN (30,50,61)), digest text,
+           CHECK((state='RESERVED' AND n IS NULL AND digest IS NULL) OR
+           (state<>'RESERVED' AND n IS NOT NULL AND digest IS NOT NULL)));
+          CREATE TABLE qa.parent(slot bigint PRIMARY KEY REFERENCES qa.journal(slot),n integer NOT NULL);
+          '''
+          schema += '\n'.join(f'CREATE TABLE qa.{t}(slot bigint REFERENCES qa.parent(slot),item integer NOT NULL,value text NOT NULL,PRIMARY KEY(slot,item));' for t in families)
+          schema += r'''
+          CREATE FUNCTION qa.claim(s bigint,w text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE;
+          BEGIN
+           IF s IS NULL OR s<=0 OR w IS NULL OR w !~ '^[a-z0-9]+$' THEN RAISE EXCEPTION 'invalid input'; END IF;
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF FOUND AND j.state='VERIFIED' THEN RETURN jsonb_build_object('status','DUPLICATE'); END IF;
+           IF g.active_slot IS NOT NULL THEN
+             IF g.active_slot<>s THEN RETURN jsonb_build_object('status','BUSY'); END IF;
+             IF j.state='COMMITTED' THEN RETURN jsonb_build_object('status','RECOVER_COMMITTED'); END IF;
+             IF j.lease_until>clock_timestamp() THEN RETURN jsonb_build_object('status','BUSY'); END IF;
+             UPDATE qa.journal SET owner=w,fence=fence+1,lease_until=clock_timestamp()+interval '30 seconds' WHERE slot=s RETURNING * INTO j;
+             RETURN jsonb_build_object('status','RECOVER_'||j.state,'fence',j.fence,'digest',j.digest);
+           END IF;
+           IF s<=g.last_slot THEN RETURN jsonb_build_object('status','STALE'); END IF;
+           INSERT INTO qa.journal VALUES(s,w,1,'RESERVED',clock_timestamp()+interval '30 seconds',NULL,NULL);
+           UPDATE qa.guard SET active_slot=s,last_slot=s WHERE id=1;
+           RETURN jsonb_build_object('status','NEW','fence',1);
+          END $$;
+          CREATE FUNCTION qa.prepare(s bigint,w text,f bigint,k integer,d text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR g.active_slot IS DISTINCT FROM s OR j.owner IS DISTINCT FROM w OR j.fence IS DISTINCT FROM f OR j.lease_until<=clock_timestamp() THEN RETURN 'DENIED'; END IF;
+           IF k IS NULL OR k NOT IN (30,50,61) OR d IS DISTINCT FROM encode(sha256(convert_to(s::text||':'||k::text,'UTF8')),'hex') THEN RETURN 'INVALID'; END IF;
+           IF j.state='PREPARED' THEN
+             IF j.n=k AND j.digest=d THEN RETURN 'PREPARED_REPLAY'; ELSE RETURN 'IMMUTABLE'; END IF;
+           END IF;
+           IF j.state<>'RESERVED' THEN RETURN 'DENIED'; END IF;
+           UPDATE qa.journal SET state='PREPARED',n=k,digest=d WHERE slot=s;
+           RETURN 'PREPARED';
+          END $$;
+          CREATE FUNCTION qa.publish(s bigint,w text,f bigint,inject_fault boolean) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE; t text; k integer;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR g.active_slot IS DISTINCT FROM s OR j.owner IS DISTINCT FROM w OR j.fence IS DISTINCT FROM f OR j.lease_until<=clock_timestamp() OR j.state<>'PREPARED' THEN RETURN 'DENIED'; END IF;
+           INSERT INTO qa.parent VALUES(s,j.n);
+           FOREACH t IN ARRAY ARRAY['children','signals','features','readiness','ledger'] LOOP
+             k:=CASE WHEN t='ledger' THEN 300 ELSE j.n END;
+             EXECUTE format('INSERT INTO qa.%I SELECT $1,i,''synthetic-''||i FROM generate_series(1,$2) i',t) USING s,k;
+           END LOOP;
+           UPDATE qa.journal SET state='COMMITTED' WHERE slot=s;
+           IF inject_fault IS TRUE THEN RAISE EXCEPTION 'synthetic rollback' USING ERRCODE='22012'; END IF;
+           RETURN 'COMMITTED';
+          END $$;
+          CREATE FUNCTION qa.discover() RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+           SELECT coalesce((SELECT jsonb_build_object('slot',j.slot,'digest',j.digest,'n',j.n) FROM qa.guard g JOIN qa.journal j ON j.slot=g.active_slot WHERE g.id=1 AND j.state='COMMITTED'),'null'::jsonb)
+          $$;
+          CREATE FUNCTION qa.verify(s bigint,d text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE g qa.guard%ROWTYPE; j qa.journal%ROWTYPE; t text; k integer; actual bigint; bad bigint;
+          BEGIN
+           SELECT * INTO STRICT g FROM qa.guard WHERE id=1 FOR UPDATE;
+           SELECT * INTO j FROM qa.journal WHERE slot=s;
+           IF NOT FOUND OR j.digest IS DISTINCT FROM d OR d IS NULL THEN RETURN 'DENIED'; END IF;
+           IF j.state='VERIFIED' THEN RETURN 'DUPLICATE'; END IF;
+           IF g.active_slot IS DISTINCT FROM s OR j.state<>'COMMITTED' THEN RETURN 'DENIED'; END IF;
+           IF NOT EXISTS(SELECT 1 FROM qa.parent WHERE slot=s AND n=j.n) THEN RETURN 'MISMATCH'; END IF;
+           FOREACH t IN ARRAY ARRAY['children','signals','features','readiness','ledger'] LOOP
+             k:=CASE WHEN t='ledger' THEN 300 ELSE j.n END;
+             EXECUTE format('SELECT count(*),count(*) FILTER(WHERE item NOT BETWEEN 1 AND $2 OR value<>''synthetic-''||item) FROM qa.%I WHERE slot=$1',t) INTO actual,bad USING s,k;
+             IF actual<>k OR bad<>0 THEN RETURN 'MISMATCH'; END IF;
+           END LOOP;
+           UPDATE qa.journal SET state='VERIFIED' WHERE slot=s;
+           UPDATE qa.guard SET active_slot=NULL WHERE id=1;
+           RETURN 'VERIFIED';
+          END $$;
+          REVOKE ALL ON ALL FUNCTIONS IN SCHEMA qa FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION qa.claim(bigint,text),qa.prepare(bigint,text,bigint,integer,text),qa.publish(bigint,text,bigint,boolean) TO qa_worker;
+          GRANT EXECUTE ON FUNCTION qa.discover(),qa.verify(bigint,text) TO qa_verifier;
+          RESET ROLE;
+          '''
+
+          try:
+              must(docker('pull',image))
+              image_id=must(docker('image','inspect','--format','{{.Id}}',image))
+              env=os.environ.copy();env['POSTGRES_PASSWORD']=admin
+              must(docker('run','-d','--name',name,'--network','none','--memory','1g','--cpus','2','--pids-limit','256','-e','POSTGRES_PASSWORD','-e','POSTGRES_DB=c107_qa','-e','POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256',image_id,env=env))
+              ready()
+              check('PYTHON_AND_POSTGRES_VERSION',sys.version_info[:3]==(3,12,16) and sql('SHOW server_version_num;')=='170012')
+              info=json.loads(must(docker('inspect',name)))[0]
+              check('NETWORK_ISOLATION',info['HostConfig']['NetworkMode']=='none' and not info['HostConfig']['PortBindings'])
+              sql(schema.replace('__WORKER__',worker).replace('__VERIFIER__',verifier))
+              check('SCRAM_AUTH_AND_ROLE_BOUNDARY',sql('SELECT 1;','qa_worker')=='1' and sql('SELECT 1;','qa_verifier')=='1' and sql('SELECT 1;','qa_worker',error='password authentication failed',password=secrets.token_hex(24)) and sql('SELECT * FROM qa.journal;','qa_worker',error='42501') and sql('SELECT qa.claim(1,\'x\');','qa_verifier',error='42501') and sql('SELECT qa.discover();','qa_worker',error='42501') and sql('INSERT INTO qa.parent VALUES(1,30);','qa_worker',error='42501'))
+              r=race(100,'w',claim)
+              wins=[i for i,x in enumerate(r) if x['status']=='NEW']
+              check('EIGHT_CONCURRENT_DELIVERIES_ONE_OWNER',len(wins)==1 and sum(x['status']=='BUSY' for x in r)==7)
+              owner='w'+str(wins[0]); f=r[wins[0]]['fence']
+              check('COMPETING_SLOT_BLOCKED',claim(101,'other')['status']=='BUSY')
+              check('NON_OWNER_AND_WRONG_FENCE_DENIED',prepare(100,'other',f,30)=='DENIED' and prepare(100,owner,f+1,30)=='DENIED')
+              check('RESERVED_NOT_DISCOVERABLE',discover() is None)
+              check('BAD_DIGEST_DENIED',prepare(100,owner,f,30,'0'*64)=='INVALID')
+              check('PREPARED_IDENTITY_IMMUTABLE',prepare(100,owner,f,30)=='PREPARED' and prepare(100,owner,f,30)=='PREPARED_REPLAY' and prepare(100,owner,f,50)=='IMMUTABLE' and discover() is None)
+              check('FORCED_FAILURE_ROLLS_BACK_SIX_FAMILIES_AND_JOURNAL',publish(100,owner,f,True,error='22012') and counts(100)==[0]*6 and state(100)['state']=='PREPARED')
+              crash_restart()
+              j=state(100)
+              check('PREPARED_JOURNAL_SURVIVES_SERVER_KILL',j['state']=='PREPARED' and j['digest']==digest(100,30) and counts(100)==[0]*6)
+              expire(100)
+              r=race(100,'r',claim); wins=[i for i,x in enumerate(r) if x['status']=='RECOVER_PREPARED']
+              check('CONCURRENT_RECOVERY_ONE_NEW_FENCE',len(wins)==1 and sum(x['status']=='BUSY' for x in r)==7 and r[wins[0]]['fence']==f+1)
+              new='r'+str(wins[0]); nf=f+1
+              check('STALE_FENCE_CANNOT_PUBLISH',publish(100,owner,f)=='DENIED' and publish(100,new,f)=='DENIED' and counts(100)==[0]*6)
+              check('RECOVERED_PAYLOAD_UNCHANGED',r[wins[0]]['digest']==digest(100,30) and prepare(100,new,nf,50)=='IMMUTABLE')
+              # Separate database connections concurrently call the same fenced publication.
+              # Deliberately discard the winning acknowledgement from the recovery path.
+              results=race(100,'p',lambda s,_:publish(s,new,nf))
+              check('CONCURRENT_PUBLICATION_ONE_COMMIT',results.count('COMMITTED')==1 and results.count('DENIED')==7 and content(100,30))
+              del results, new, nf, owner, f, r, j
+              crash_restart()
+              check('COMMITTED_JOURNAL_SURVIVES_SERVER_KILL',state(100)['state']=='COMMITTED' and content(100,30))
+              check('COMMITTED_SLOT_NOT_RECLAIMED_OR_REPUBLISHED',claim(100,'replacement')['status']=='RECOVER_COMMITTED' and claim(101,'replacement')['status']=='BUSY')
+              recovered=discover()
+              check('VERIFIER_DISCOVERS_DURABLE_IDENTITY',recovered=={'slot':100,'n':30,'digest':digest(100,30)})
+              check('WRONG_VERIFICATION_DIGEST_DENIED',verify(100,'0'*64)=='DENIED')
+              # Inject corruption only in the disposable database, then restore exactly.
+              sql("UPDATE qa.ledger SET value='corrupt' WHERE slot=100 AND item=1;")
+              check('CORRUPTED_CONTENT_CANNOT_COMPLETE',verify(100,recovered['digest'])=='MISMATCH' and state(100)['state']=='COMMITTED')
+              sql("UPDATE qa.ledger SET value='synthetic-1' WHERE slot=100 AND item=1;")
+              results=race(100,'v',lambda s,_:verify(s,recovered['digest']))
+              check('CONCURRENT_VERIFICATION_EXACTLY_ONCE',results.count('VERIFIED')==1 and results.count('DUPLICATE')==7 and discover() is None)
+              check('DUPLICATE_AND_STALE_DELIVERY_SUPPRESSED',claim(100,'again')['status']=='DUPLICATE' and claim(99,'again')['status']=='STALE' and content(100,30))
+              for s,n in ((101,50),(102,61)):
+                  c=claim(s,'next')
+                  check(f'NEXT_SLOT_{n}_COMPLETE',c['status']=='NEW' and prepare(s,'next',c['fence'],n)=='PREPARED' and publish(s,'next',c['fence'])=='COMMITTED' and verify(s,digest(s,n))=='VERIFIED' and content(s,n))
+              check('PRIOR_CONTENT_PRESERVED',all(content(s,n) for s,n in ((100,30),(101,50),(102,61))))
+              transport_qa()
+          finally:
+              exists=docker('container','inspect',name)
+              if exists.returncode==0: must(docker('rm','-f','-v',name))
+              check('DISPOSABLE_DATABASE_REMOVED',docker('container','inspect',name).returncode!=0)
+          assert len(checks)==44 and len(set(checks))==44
+          print('CHECKS_PASSED='+str(len(checks)))
+          print('C107_SYNTHETIC_HTTPS_RECOVERY_GATE=PASS')
+          print('PRODUCTION_RELEASE=NO_GO')
+          PYTEST
